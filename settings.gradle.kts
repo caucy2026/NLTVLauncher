@@ -16,3 +16,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "LakeTvLauncher"
 include(":app")
+include(":probe")
