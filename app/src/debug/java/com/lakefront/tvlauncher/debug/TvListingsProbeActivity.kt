@@ -49,12 +49,61 @@ class TvListingsProbeActivity : Activity() {
                 "writeEpgData=${granted(PERMISSION_WRITE_EPG_DATA)}",
         )
 
-        dump("channel", TvContractCompat.Channels.CONTENT_URI, resolver)
-        dump("watch_next_program", TvContractCompat.WatchNextPrograms.CONTENT_URI, resolver)
-        dump("preview_program", TvContractCompat.PreviewPrograms.CONTENT_URI, resolver)
+        dump("channel", TvContractCompat.Channels.CONTENT_URI, resolver, limit = Int.MAX_VALUE)
+        dump("watch_next_program", TvContractCompat.WatchNextPrograms.CONTENT_URI, resolver, limit = 5)
+        dump("preview_program", TvContractCompat.PreviewPrograms.CONTENT_URI, resolver, limit = 5)
+        channelCoverage(resolver)
+        pipeline()
     }
 
-    private fun dump(label: String, uri: Uri, resolver: ContentResolver) {
+    /** Runs the launcher's own read+map path so a missing row can be traced to a stage. */
+    private fun pipeline() {
+        val input = com.lakefront.tvlauncher.data.TvContentRepository(this).load()
+        Log.i(
+            TAG,
+            "repo: access=${input.access} watch=${input.watchNext.size} " +
+                "channels=${input.channels.size} programs=${input.programs.size}",
+        )
+        input.channels.filter { it.type == "TYPE_PREVIEW" }.forEach { channel ->
+            val programs = input.programs.filter { it.channelId == channel.id }
+            Log.i(
+                TAG,
+                "channel ${channel.id} '${channel.displayName}' browsable=${channel.browsable} " +
+                    "programs=${programs.size} browsablePrograms=${programs.count { it.browsable }}",
+            )
+        }
+        when (val snapshot = com.lakefront.tvlauncher.logic.TvMapper.map(input)) {
+            is com.lakefront.tvlauncher.logic.TvSnapshot.Ready ->
+                snapshot.rows.forEach { Log.i(TAG, "row '${it.title}' posters=${it.posters.size}") }
+            else -> Log.i(TAG, "snapshot=$snapshot")
+        }
+    }
+
+    /** How many browsable preview programs each preview channel actually has. */
+    private fun channelCoverage(resolver: ContentResolver) {
+        val channels = queryFlat(
+            resolver,
+            TvContractCompat.Channels.CONTENT_URI,
+            arrayOf("_id", "type", "browsable", "display_name"),
+        ) ?: return
+        val programs = queryFlat(
+            resolver,
+            TvContractCompat.PreviewPrograms.CONTENT_URI,
+            arrayOf("_id", "channel_id", "browsable", "weight", "title"),
+        ) ?: return
+        val counts = HashMap<String, Int>()
+        programs.forEach { row ->
+            val id = row.split(", ").firstOrNull { it.startsWith("channel_id=") }
+                ?.removePrefix("channel_id=") ?: return@forEach
+            counts[id] = (counts[id] ?: 0) + 1
+        }
+        channels.forEach { row ->
+            val id = row.split(", ").firstOrNull { it.startsWith("_id=") }?.removePrefix("_id=") ?: return@forEach
+            Log.i(TAG, "coverage: $row programs=${counts[id] ?: 0}")
+        }
+    }
+
+    private fun dump(label: String, uri: Uri, resolver: ContentResolver, limit: Int) {
         val rows = queryWithFallback(
             resolver,
             uri,
@@ -73,7 +122,7 @@ class TvListingsProbeActivity : Activity() {
             return
         }
         Log.i(TAG, "$label: rows=${rows.size}")
-        rows.take(5).forEach { row -> Log.i(TAG, "$label row: $row") }
+        rows.take(limit).forEach { row -> Log.i(TAG, "$label row: $row") }
     }
 
     private fun queryWithFallback(

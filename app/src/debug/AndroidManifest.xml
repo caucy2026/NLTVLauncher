@@ -32,5 +32,18 @@
         <service
             android:name="com.lakefront.tvlauncher.debug.FakeSessionService"
             android:exported="true" />
+
+        <!--
+            Writes the listing patterns the mapper must handle (promotion rows, watchlist rows, real
+            progress, weighted and unweighted preview channels):
+                adb shell am start -n com.lakefront.tvlauncher/com.lakefront.tvlauncher.debug.TvListingsWriterActivity
+                adb shell am start -n com.lakefront.tvlauncher/com.lakefront.tvlauncher.debug.TvListingsWriterActivity -e mode cleanup
+        -->
+        <activity
+            android:name="com.lakefront.tvlauncher.debug.TvListingsWriterActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.NoDisplay" />
     </application>
 </manifest>
