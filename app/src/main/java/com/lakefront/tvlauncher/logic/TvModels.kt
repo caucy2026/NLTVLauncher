@@ -29,6 +29,10 @@ data class RawProgram(
     val engagementMs: Long = 0L,
     val weight: Int = 0,
     val browsable: Boolean = true,
+    /** watch_next_program only: 0 continue, 1 next, 2 new, 3 watchlist. */
+    val watchNextType: Int = TvText.WATCH_NEXT_CONTINUE,
+    /** Stable publisher id, used to collapse the same title across rows. */
+    val contentId: String? = null,
 )
 
 data class RawChannel(
@@ -70,6 +74,12 @@ data class TvInput(
 object TvText {
     const val WATCH_NEXT = "Watch Next"
     const val PREVIEW_TYPE = "TYPE_PREVIEW"
+
+    /** TvContract.WatchNextPrograms.WATCH_NEXT_TYPE_* */
+    const val WATCH_NEXT_CONTINUE = 0
+    const val WATCH_NEXT_NEXT = 1
+    const val WATCH_NEXT_NEW = 2
+    const val WATCH_NEXT_WATCHLIST = 3
 }
 
 enum class RadioState {

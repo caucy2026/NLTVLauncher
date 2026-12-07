@@ -81,13 +81,41 @@ class TvMapperTest {
     }
 
     @Test
-    fun skipsNonBrowsableNonPreviewAndBlankArtUsesThumbnail() {
+    fun watchNextOnlyKeepsRealProgress() {
+        val real = RawProgram(
+            id = 1,
+            title = "Half watched",
+            positionMs = 60_000,
+            durationMs = 600_000,
+            watchNextType = TvText.WATCH_NEXT_CONTINUE,
+        )
+        // The promotion pattern: type=2, no position, no duration.
+        val promotion = RawProgram(
+            id = 2,
+            title = "Sponsored pick",
+            watchNextType = TvText.WATCH_NEXT_NEW,
+        )
+        // Right type, but nothing to resume.
+        val noProgress = RawProgram(id = 3, title = "Not started", watchNextType = TvText.WATCH_NEXT_CONTINUE)
+        // Watchlist entries belong on their own row, not in continue watching.
+        val watchlist = RawProgram(
+            id = 4,
+            title = "Saved for later",
+            positionMs = 60_000,
+            durationMs = 600_000,
+            watchNextType = TvText.WATCH_NEXT_WATCHLIST,
+        )
+        val snapshot = TvMapper.map(TvInput(TvAccess.Ok, watchNext = listOf(real, promotion, noProgress, watchlist)))
+        val ready = snapshot as TvSnapshot.Ready
+        assertEquals(listOf("Half watched"), ready.rows.single().posters.map { it.title })
+    }
+
+    @Test
+    fun skippedChannelsAndProgramsAreFiltered() {
         val live = RawChannel(id = 1, displayName = "News", browsable = true, type = "TYPE_OTHER")
-        val hidden = RawChannel(id = 2, displayName = "Hidden", browsable = false, type = "TYPE_PREVIEW")
         val preview = RawChannel(id = 3, displayName = "YouTube", packageName = "com.example.tube", browsable = true, type = "TYPE_PREVIEW")
         val programs = listOf(
             RawProgram(id = 1, channelId = 1, title = "Live show"),
-            RawProgram(id = 2, channelId = 2, title = "Secret"),
             RawProgram(id = 3, channelId = 3, title = "Real video", thumbnailUri = "content://thumb", browsable = true),
             RawProgram(id = 4, channelId = 3, title = "Hidden video", browsable = false),
             RawProgram(id = 5, channelId = 3, title = "", posterUri = "content://x"),
@@ -95,7 +123,7 @@ class TvMapperTest {
         val snapshot = TvMapper.map(
             TvInput(
                 access = TvAccess.Ok,
-                channels = listOf(live, hidden, preview),
+                channels = listOf(live, preview),
                 programs = programs,
                 appLabels = mapOf("com.example.tube" to "YouTube"),
             ),
@@ -105,6 +133,73 @@ class TvMapperTest {
         assertEquals("YouTube", ready.rows.single().title)
         assertEquals(listOf("Real video"), ready.rows.single().posters.map { it.title })
         assertEquals("content://thumb", ready.rows.single().posters.single().artUri)
+    }
+
+    /**
+     * Google TV shows preview channels that are not browsable; Android TV's own launcher hides
+     * them. A launcher that requires browsable=1 loses every publisher that leaves the default.
+     */
+    @Test
+    fun previewChannelShowsEvenWhenNotBrowsable() {
+        val channel = RawChannel(id = 5, displayName = "Subscriptions", packageName = "com.example", browsable = false, type = "TYPE_PREVIEW")
+        val program = RawProgram(id = 1, channelId = 5, title = "Episode 1", browsable = true)
+        val snapshot = TvMapper.map(TvInput(TvAccess.Ok, channels = listOf(channel), programs = listOf(program)))
+        val ready = snapshot as TvSnapshot.Ready
+        assertEquals(1, ready.rows.size)
+        assertEquals("Episode 1", ready.rows.single().posters.single().title)
+    }
+
+    @Test
+    fun channelOrderFollowsPublishingWeight() {
+        val promoted = RawChannel(id = 1, displayName = "Zeta Video", packageName = "z.video", type = "TYPE_PREVIEW")
+        val unweighted = RawChannel(id = 2, displayName = "Alpha Store", packageName = "a.store", type = "TYPE_PREVIEW")
+        val programs = listOf(
+            RawProgram(id = 1, channelId = 1, title = "Z1", weight = 20),
+            RawProgram(id = 2, channelId = 2, title = "A1", weight = 0),
+            RawProgram(id = 3, channelId = 2, title = "A2", weight = 0),
+        )
+        val snapshot = TvMapper.map(TvInput(TvAccess.Ok, channels = listOf(promoted, unweighted), programs = programs))
+        val ready = snapshot as TvSnapshot.Ready
+        assertEquals(listOf("Zeta Video", "Alpha Store"), ready.rows.map { it.title })
+    }
+
+    @Test
+    fun sameTitleIsOnlyShownOnceAcrossRows() {
+        val channel = RawChannel(id = 1, displayName = "Prime Video", packageName = "p.video", type = "TYPE_PREVIEW")
+        val continueItem = RawProgram(
+            id = 1,
+            title = "Dune",
+            contentId = "dune-2021",
+            positionMs = 60_000,
+            durationMs = 600_000,
+        )
+        val previewDuplicate = RawProgram(
+            id = 2,
+            channelId = 1,
+            title = "Dune",
+            contentId = "dune-2021",
+            weight = 50,
+        )
+        val previewOther = RawProgram(id = 3, channelId = 1, title = "Arrival", contentId = "arrival-2016", weight = 40)
+        val snapshot = TvMapper.map(
+            TvInput(
+                access = TvAccess.Ok,
+                watchNext = listOf(continueItem),
+                channels = listOf(channel),
+                programs = listOf(previewDuplicate, previewOther),
+            ),
+        )
+        val ready = snapshot as TvSnapshot.Ready
+        assertEquals(listOf("Watch Next", "Prime Video"), ready.rows.map { it.title })
+        assertEquals(listOf("Dune"), ready.rows[0].posters.map { it.title })
+        assertEquals(listOf("Arrival"), ready.rows[1].posters.map { it.title })
+    }
+
+    @Test
+    fun contentKeyPrefersPublisherIdentity() {
+        assertEquals("id:x", TvMapper.contentKey(RawProgram(id = 1, contentId = " x ", intentUri = "intent://a")))
+        assertEquals("uri:intent://a", TvMapper.contentKey(RawProgram(id = 2, intentUri = "intent://a")))
+        assertEquals("ttl:com.pkg|dune", TvMapper.contentKey(RawProgram(id = 3, packageName = "com.pkg", title = "Dune")))
     }
 
     @Test

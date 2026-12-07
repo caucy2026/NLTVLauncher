@@ -11,6 +11,7 @@ import com.lakefront.tvlauncher.logic.TvAccess
 import com.lakefront.tvlauncher.logic.TvFailures
 import com.lakefront.tvlauncher.logic.TvInput
 import com.lakefront.tvlauncher.logic.TvMapper
+import com.lakefront.tvlauncher.logic.TvText
 
 /**
  * Reads only the TV listings this launcher is allowed to see.
@@ -130,6 +131,8 @@ class TvContentRepository(context: Context) {
             add("package_name")
             add("last_engagement_time_utc_millis")
             add("browsable")
+            add("content_id")
+            add("watch_next_type")
             if (channelColumn) {
                 add(TvContractCompat.PreviewPrograms.COLUMN_CHANNEL_ID)
                 add(TvContractCompat.PreviewPrograms.COLUMN_WEIGHT)
@@ -155,6 +158,8 @@ class TvContentRepository(context: Context) {
                     engagementMs = rows.long("last_engagement_time_utc_millis"),
                     weight = rows.int(TvContractCompat.PreviewPrograms.COLUMN_WEIGHT),
                     browsable = rows.bool("browsable", default = true),
+                    watchNextType = rows.intOr("watch_next_type", TvText.WATCH_NEXT_CONTINUE),
+                    contentId = rows.string("content_id"),
                 )
             }
             return result
@@ -224,6 +229,12 @@ class TvContentRepository(context: Context) {
     private fun Cursor.int(column: String): Int {
         val index = getColumnIndex(column)
         if (index < 0 || isNull(index)) return 0
+        return getInt(index)
+    }
+
+    private fun Cursor.intOr(column: String, fallback: Int): Int {
+        val index = getColumnIndex(column)
+        if (index < 0 || isNull(index)) return fallback
         return getInt(index)
     }
 

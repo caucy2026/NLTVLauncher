@@ -10,13 +10,23 @@ object TvMapper {
         }
 
         val rows = ArrayList<PosterRow>()
-        val watchPosters = input.watchNext
+
+        // Continue watching is progress, not discovery. Promotion rows published with
+        // watch_next_type=2 (new) or with no position/duration must never land here; that is how
+        // "continue watching" ends up full of things the user never opened.
+        val continuePrograms = input.watchNext
             .asSequence()
             .filter { it.browsable }
+            .filter {
+                it.watchNextType == TvText.WATCH_NEXT_CONTINUE ||
+                    it.watchNextType == TvText.WATCH_NEXT_NEXT
+            }
+            .filter { it.positionMs > 0L && it.durationMs > 0L }
             .sortedWith(compareByDescending<RawProgram> { it.engagementMs }.thenBy { it.id })
-            .mapNotNull { program -> toPoster(program, watchNext = true) }
-            .distinctBy { it.id }
+            .distinctBy { contentKey(it) }
             .toList()
+        val continueKeys = continuePrograms.map { contentKey(it) }.toHashSet()
+        val watchPosters = continuePrograms.mapNotNull { program -> toPoster(program, watchNext = true) }
         if (watchPosters.isNotEmpty()) {
             rows += PosterRow(
                 id = "watch_next",
@@ -25,23 +35,38 @@ object TvMapper {
             )
         }
 
-        val channels = input.channels
-            .filter { it.browsable && it.type == TvText.PREVIEW_TYPE }
-            .sortedWith(compareBy({ it.displayName?.lowercase().orEmpty() }, { it.id }))
         val programsByChannel = input.programs.groupBy { it.channelId }
-        for (channel in channels) {
-            val posters = (programsByChannel[channel.id] ?: emptyList())
-                .asSequence()
-                .filter { it.browsable }
-                .sortedWith(
-                    compareByDescending<RawProgram> { it.weight }
-                        .thenByDescending { it.engagementMs }
-                        .thenBy { it.id },
-                )
-                .mapNotNull { program -> toPoster(program, watchNext = false) }
-                .distinctBy { it.id }
-                .toList()
-            if (posters.isEmpty()) continue
+        val channels = input.channels
+            .asSequence()
+            // Google TV shows preview channels even when they are not browsable; requiring
+            // browsable=1 hid every publisher that leaves it at the default.
+            .filter { it.type == TvText.PREVIEW_TYPE }
+            .map { channel ->
+                val posters = (programsByChannel[channel.id] ?: emptyList())
+                    .asSequence()
+                    .filter { it.browsable }
+                    .filter { contentKey(it) !in continueKeys }
+                    .sortedWith(
+                        compareByDescending<RawProgram> { it.weight }
+                            .thenByDescending { it.engagementMs }
+                            .thenBy { it.id },
+                    )
+                    .distinctBy { contentKey(it) }
+                    .mapNotNull { program -> toPoster(program, watchNext = false) }
+                    .toList()
+                channel to posters
+            }
+            .filter { (_, posters) -> posters.isNotEmpty() }
+            // A channel's position is its best item; channels that publish no weight fall to the
+            // bottom instead of crowding out the ones that do.
+            .sortedWith(
+                compareByDescending<Pair<RawChannel, List<Poster>>> { (channel, _) ->
+                    (programsByChannel[channel.id] ?: emptyList()).maxOfOrNull { it.weight } ?: 0
+                }.thenBy { (channel, _) -> channel.displayName?.lowercase().orEmpty() }
+                    .thenBy { (channel, _) -> channel.id },
+            )
+            .toList()
+        for ((channel, posters) in channels) {
             val appLabel = channel.packageName?.let { input.appLabels[it] }
             rows += PosterRow(
                 id = "channel:${channel.id}",
@@ -66,8 +91,18 @@ object TvMapper {
         }
     }
 
-    fun chooseArt(posterUri: String?, thumbnailUri: String?): String? {
-        posterUri?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+    /**
+     * Identity of a title across the two tables: publishers may expose the same film through
+     * Watch Next and Preview, and the same card must not appear twice on one screen.
+     */
+    fun contentKey(program: RawProgram): String {
+        program.contentId?.trim()?.takeIf { it.isNotEmpty() }?.let { return "id:$it" }
+        program.intentUri?.trim()?.takeIf { it.isNotEmpty() }?.let { return "uri:$it" }
+        val title = program.title?.trim()?.lowercase().orEmpty()
+        return "ttl:${program.packageName.orEmpty()}|$title"
+    }
+
+    fun chooseArt(posterUri: String?, thumbnailUri: String?): String? {        posterUri?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
         return thumbnailUri?.trim()?.takeIf { it.isNotEmpty() }
     }
 
