@@ -28,7 +28,7 @@
 
 ## current/ 截图说明
 
-设备：ADT-3，`192.168.1.154:5555`，Android TV。
+设备：ADT-3，`192.168.1.158:5555`，Android TV。
 
 | 文件 | 页面 |
 |---|---|
@@ -38,6 +38,7 @@
 | `current/videos.png` | Smart Projector「视频」（Hero 区目前为空/未加载） |
 | `current/apps.png` | Smart Projector「应用」（与首页「精选应用」重复，建议去掉该 tab） |
 | `current/lake-home.png` | Lake TV 桌面 1.0.15（versionCode 16）实机首页 |
+| `current/leanback.png` | Google Leanback Launcher 1.11.2 空推荐态（TvProvider 无 Watch Next 数据） |
 | `current/contact-sheet.jpg` | 以上六页对比图 |
 
 截图左下角的 `V1.0.0.7 仅用于测试 20261013.102502` 是设备测试版水印，不属于 UI。
