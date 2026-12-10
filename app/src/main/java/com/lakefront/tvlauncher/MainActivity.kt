@@ -20,20 +20,24 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
@@ -43,12 +47,10 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.foundation.Image
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.tv.material3.MaterialTheme
@@ -80,12 +82,14 @@ import com.lakefront.tvlauncher.ui.components.InstalledGlyph
 import com.lakefront.tvlauncher.ui.components.MenuAction
 import com.lakefront.tvlauncher.ui.components.NoticeDialog
 import com.lakefront.tvlauncher.ui.components.Scrim
-import com.lakefront.tvlauncher.ui.components.StatusPill
+import com.lakefront.tvlauncher.ui.GtvHeader
+import com.lakefront.tvlauncher.ui.FeaturedAppsScreen
+import com.lakefront.tvlauncher.ui.HOME_TAB
+import com.lakefront.tvlauncher.ui.APPS_TAB
+import com.lakefront.tvlauncher.ui.GtvInset
+import com.lakefront.tvlauncher.ui.focusWhenPlaced
+import com.lakefront.tvlauncher.ui.registeredFocus
 import com.lakefront.tvlauncher.ui.components.WallpaperPanel
-import kotlinx.coroutines.flow.filterNotNull
-import kotlinx.coroutines.flow.first
-import androidx.compose.runtime.snapshotFlow
-import kotlinx.coroutines.withTimeoutOrNull
 
 class MainActivity : ComponentActivity() {
     internal var onMenuKey: (() -> Unit)? = null
@@ -134,6 +138,7 @@ private fun LakeTheme(content: @Composable () -> Unit) {
     )
 }
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun LauncherApp(viewModel: LauncherViewModel) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -141,16 +146,13 @@ private fun LauncherApp(viewModel: LauncherViewModel) {
     val context = LocalContext.current
     val activity = context as ComponentActivity
     val requesters = remember { mutableStateMapOf<String, FocusRequester>() }
-    val statusRequester = remember { FocusRequester() }
-    val wallpaperRequester = remember { FocusRequester() }
-    val usbRequester = remember { FocusRequester() }
-    val settingsRequester = remember { FocusRequester() }
+    val homeTab = registeredFocus(requesters, HOME_TAB)
+    val appsTab = registeredFocus(requesters, APPS_TAB)
+    val activeTab = if (state.screen == Screen.Home) homeTab else appsTab
     androidx.compose.runtime.SideEffect {
-        requesters["status:wallpaper"] = wallpaperRequester
-        requesters["status:usb"] = usbRequester
-        requesters["status:settings"] = settingsRequester
         (activity as MainActivity).onMenuKey = { onMenu(state, viewModel) }
     }
+    LaunchedEffect(Unit) { focusWhenPlaced(requesters, HOME_TAB) }
 
     val wallpaperPicker = androidx.activity.compose.rememberLauncherForActivityResult(
         PersistableOpenDocument(),
@@ -193,20 +195,20 @@ private fun LauncherApp(viewModel: LauncherViewModel) {
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
-    LaunchedEffect(focus, state.screen, state.overlay, state.dialog) {
-        val signal = focus ?: return@LaunchedEffect
-        if (state.overlay != Overlay.None || state.dialog != null) return@LaunchedEffect
-        val requester = withTimeoutOrNull(600) {
-            snapshotFlow { requesters[signal.key] }.filterNotNull().first()
+    val enabledFocus = focus.takeIf { state.overlay == Overlay.None && state.dialog == null }
+    LaunchedEffect(enabledFocus) {
+        val key = enabledFocus?.key ?: return@LaunchedEffect
+        if (key.startsWith("nav:") || key.startsWith("status:")) {
+            if (!focusWhenPlaced(requesters, key)) activeTab.requestFocus()
         }
-        runCatching { requester?.requestFocus() }
     }
 
     BackHandler {
         when {
             state.dialog != null -> viewModel.dismissDialog()
             state.overlay != Overlay.None -> viewModel.dismissOverlay()
-            state.screen == Screen.AllApps -> viewModel.showHome()
+            state.screen == Screen.AllApps -> viewModel.closeAllAppsPage()
+            state.screen == Screen.Featured -> viewModel.selectTopLevel(Screen.Home)
             !context.isDefaultHome() -> activity.finish()
         }
     }
@@ -214,39 +216,61 @@ private fun LauncherApp(viewModel: LauncherViewModel) {
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
+            .semantics { testTagsAsResourceId = true }
             .onPreviewKeyEvent { event ->
                 if (event.type == KeyEventType.KeyDown && event.key == Key.Menu) {
-                    onMenu(state, viewModel)
+                    if (event.nativeKeyEvent.repeatCount == 0) onMenu(state, viewModel)
                     true
                 } else {
                     false
                 }
             },
     ) {
-        LakeBackground(state.wallpaperUri)
+        GtvBackground(state.wallpaperUri)
         Column(Modifier.fillMaxSize()) {
-            if (state.screen == Screen.AllApps) {
-                Text(
-                    text = stringResource(R.string.all_apps_heading),
-                    color = Color.White,
-                    fontSize = 34.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(start = 48.dp, end = 240.dp, top = 22.dp, bottom = 8.dp),
-                )
-                AllAppsScreen(
-                    apps = state.apps,
-                    focusSignal = focus,
-                    requesters = requesters,
-                    onLaunch = viewModel::launch,
-                    onMenu = viewModel::openAppMenu,
-                    onFocused = viewModel::noteAllAppsFocus,
+            GtvHeader(
+                screen = state.screen,
+                status = state.status,
+                homeTab = homeTab,
+                appsTab = appsTab,
+                requesters = requesters,
+                onSelectHome = { viewModel.selectTopLevel(Screen.Home) },
+                onSelectApps = { viewModel.selectTopLevel(Screen.Featured) },
+                onEnterContent = viewModel::enterContent,
+                onFocus = viewModel::noteHeaderFocus,
+                currentFocus = { viewModel.currentFocusKey },
+                onWallpaper = viewModel::openWallpaper,
+                onSettings = viewModel::openLauncherSettings,
+                onWifi = { viewModel.openSettings(SettingsTarget.Wifi) },
+                onUsb = viewModel::openFileManagers,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            when (state.screen) {
+                Screen.AllApps -> {
+                    Text(
+                        text = stringResource(R.string.all_apps_heading),
+                        color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(start = GtvInset, bottom = 8.dp),
+                    )
+                    AllAppsScreen(
+                        apps = state.apps, activeTab = activeTab,
+                        focusSignal = enabledFocus, requesters = requesters, onLaunch = viewModel::launch,
+                        onMenu = viewModel::openAppMenu, onFocused = viewModel::noteAllAppsFocus,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                Screen.Featured -> FeaturedAppsScreen(
+                    apps = state.apps, requesters = requesters, activeTab = activeTab,
+                    signal = enabledFocus, onFocused = viewModel::noteFeaturedFocus,
+                    onOpenStore = viewModel::openStores, onFindInStore = viewModel::findFeaturedApp,
+                    onLaunch = viewModel::launch, onAppMenu = viewModel::openAppMenu,
                     modifier = Modifier.weight(1f),
                 )
-            } else {
-                HomeScreen(
+                Screen.Home -> HomeScreen(
                     state = state,
                     requesters = requesters,
-                    statusRequester = statusRequester,
+                    activeTab = activeTab,
+                    focusSignal = enabledFocus,
                     onPoster = viewModel::openPoster,
                     onOpenAllApps = viewModel::openAllApps,
                     onOpenFiles = viewModel::openFileManagers,
@@ -259,35 +283,6 @@ private fun LauncherApp(viewModel: LauncherViewModel) {
                 )
             }
         }
-
-        StatusPill(
-            status = state.status,
-            onWifi = { viewModel.openSettings(SettingsTarget.Wifi) },
-            onBluetooth = { viewModel.openSettings(SettingsTarget.Bluetooth) },
-            onUsb = viewModel::openFileManagers,
-            onWallpaper = viewModel::openWallpaper,
-            onSettings = { viewModel.openSettings(SettingsTarget.System) },
-            firstRequester = statusRequester,
-            wallpaperRequester = wallpaperRequester,
-            usbRequester = usbRequester,
-            settingsRequester = settingsRequester,
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(top = 16.dp, end = 28.dp)
-                .onPreviewKeyEvent { event ->
-                    if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionDown) {
-                        val key = if (state.screen == Screen.AllApps) {
-                            viewModel.allAppsFocusKey ?: state.apps.firstOrNull()?.id
-                        } else {
-                            viewModel.homeFocusKey
-                        }
-                        if (key != null) runCatching { requesters[key]?.requestFocus() }
-                        true
-                    } else {
-                        false
-                    }
-                },
-        )
 
         val overlay = state.overlay
         if (overlay != Overlay.None || state.dialog != null) {
@@ -380,53 +375,40 @@ private fun LauncherApp(viewModel: LauncherViewModel) {
     }
 }
 
+private val GtvBackdrop = Brush.horizontalGradient(listOf(Color(0xFF101112), Color(0xFF141720)))
+
 @Composable
-private fun LakeBackground(customUri: String?) {
-    Box(Modifier.fillMaxSize()) {
-        Image(
-            painter = painterResource(R.drawable.bg_default_wallpaper),
-            contentDescription = null,
-            modifier = Modifier.fillMaxSize(),
-            contentScale = ContentScale.Crop,
-        )
+private fun GtvBackground(customUri: String?) {
+    Box(Modifier.fillMaxSize().background(GtvBackdrop)) {
         if (customUri != null) {
+            val context = LocalContext.current
+            val request = remember(context, customUri) {
+                ImageRequest.Builder(context).data(customUri).crossfade(false).build()
+            }
             AsyncImage(
-                model = ImageRequest.Builder(LocalContext.current)
-                    .data(customUri)
-                    .crossfade(false)
-                    .build(),
+                model = request,
                 contentDescription = null,
                 modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Crop,
             )
+            Box(Modifier.fillMaxSize().background(Color(0xB5101115)))
         }
-        Box(
-            Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        0f to Color.Black.copy(alpha = 0.26f),
-                        0.22f to Color.Black.copy(alpha = 0.06f),
-                        0.55f to Color.Transparent,
-                        1f to Color.Black.copy(alpha = 0.30f),
-                    ),
-                ),
-        )
     }
 }
 
 private fun onMenu(state: LauncherUiState, viewModel: LauncherViewModel) {
     if (state.dialog != null || state.overlay != Overlay.None) return
     when (state.screen) {
+        Screen.Featured -> Unit // Native long-press on a featured app opens its menu.
         Screen.Home -> {
-            val key = viewModel.homeFocusKey
+            val key = viewModel.currentFocusKey
             if (key.startsWith("pin:")) {
                 val parsed = ComponentKey.parse(key.removePrefix("pin:")) ?: return
                 viewModel.openPinMenu(parsed)
             }
         }
         Screen.AllApps -> {
-            val id = viewModel.allAppsFocusKey ?: return
+            val id = viewModel.currentFocusKey
             val entry = state.apps.firstOrNull { it.id == id } ?: return
             viewModel.openAppMenu(entry)
         }
