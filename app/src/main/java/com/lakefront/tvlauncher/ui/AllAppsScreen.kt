@@ -1,6 +1,7 @@
 package com.lakefront.tvlauncher.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -10,14 +11,13 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -26,14 +26,11 @@ import com.lakefront.tvlauncher.R
 import com.lakefront.tvlauncher.logic.AppEntry
 import com.lakefront.tvlauncher.ui.components.InstalledGlyph
 import com.lakefront.tvlauncher.ui.components.LabeledTile
-import kotlinx.coroutines.flow.filterNotNull
-import kotlinx.coroutines.flow.first
-import androidx.compose.runtime.snapshotFlow
-import kotlinx.coroutines.withTimeoutOrNull
 
 @Composable
 fun AllAppsScreen(
     apps: List<AppEntry>,
+    activeTab: FocusRequester,
     focusSignal: FocusSignal?,
     requesters: MutableMap<String, FocusRequester>,
     onLaunch: (AppEntry) -> Unit,
@@ -44,12 +41,14 @@ fun AllAppsScreen(
     val gridState = rememberLazyGridState()
     LaunchedEffect(focusSignal?.nonce) {
         val key = focusSignal?.key ?: return@LaunchedEffect
-        val index = apps.indexOfFirst { it.id == key }
-        if (index >= 0) gridState.scrollToItem(index)
-        val requester = withTimeoutOrNull(700) {
-            snapshotFlow { requesters[key] }.filterNotNull().first()
+        if (key.startsWith("nav:") || key.startsWith("status:")) return@LaunchedEffect
+        val target = apps.firstOrNull { it.id == key } ?: apps.firstOrNull()
+        if (target == null) {
+            activeTab.requestFocus()
+            return@LaunchedEffect
         }
-        requester?.requestFocus()
+        if (requesters[target.id] == null) gridState.scrollToItem(apps.indexOf(target))
+        focusWhenPlaced(requesters, target.id)
     }
     BoxWithConstraints(modifier.fillMaxSize()) {
         val columns = when {
@@ -75,8 +74,8 @@ fun AllAppsScreen(
                 horizontalArrangement = Arrangement.spacedBy(18.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                itemsIndexed(apps, key = { _, app -> app.id }) { _, app ->
-                    val requester = rememberRequester(requesters, app.id)
+                itemsIndexed(apps, key = { _, app -> app.id }) { index, app ->
+                    val requester = registeredFocus(requesters, app.id)
                     LabeledTile(
                         label = app.label,
                         width = 148.dp,
@@ -86,7 +85,9 @@ fun AllAppsScreen(
                         onClick = { onLaunch(app) },
                         onLongClick = { onMenu(app) },
                         onFocused = { onFocused(app.id) },
-                        modifier = Modifier.focusRequester(requester),
+                        modifier = Modifier.testTag(app.id).focusRequester(requester).focusProperties {
+                            if (index < columns) up = activeTab
+                        },
                         labelLines = 2,
                     ) {
                         InstalledGlyph(app, padding = 16.dp)
@@ -95,17 +96,4 @@ fun AllAppsScreen(
             }
         }
     }
-}
-
-@Composable
-private fun rememberRequester(
-    map: MutableMap<String, FocusRequester>,
-    key: String,
-): FocusRequester {
-    val requester = remember(key) { FocusRequester() }
-    DisposableEffect(key) {
-        map[key] = requester
-        onDispose { map.remove(key) }
-    }
-    return requester
 }

@@ -24,12 +24,12 @@ import com.lakefront.tvlauncher.data.TvContentRepository
 import com.lakefront.tvlauncher.data.WallpaperStore
 import com.lakefront.tvlauncher.logic.AppEntry
 import com.lakefront.tvlauncher.logic.ComponentKey
-import com.lakefront.tvlauncher.logic.HomeArrangement
+import com.lakefront.tvlauncher.logic.GtvLayout
 import com.lakefront.tvlauncher.logic.PinList
 import com.lakefront.tvlauncher.logic.PinPolicy
 import com.lakefront.tvlauncher.logic.ShortcutDecision
 import com.lakefront.tvlauncher.logic.ShortcutMatch
-import com.lakefront.tvlauncher.ui.components.warmAppIcons
+import com.lakefront.tvlauncher.ui.components.invalidateTvBanners
 import com.lakefront.tvlauncher.logic.Poster
 import com.lakefront.tvlauncher.logic.PosterRow
 import com.lakefront.tvlauncher.logic.RadioState
@@ -51,7 +51,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
-enum class Screen { Home, AllApps }
+enum class Screen { Home, Featured, AllApps }
 
 enum class SettingsTarget { Wifi, Bluetooth, System }
 
@@ -75,6 +75,7 @@ data class FocusSignal(val key: String, val nonce: Int)
 
 data class LauncherUiState(
     val screen: Screen = Screen.Home,
+    val bannerRevision: Map<String, Int> = emptyMap(),
     val overlay: Overlay = Overlay.None,
     val dialog: DialogModel? = null,
     val apps: List<AppEntry> = emptyList(),
@@ -117,13 +118,18 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
     private val commandChannel = Channel<LaunchCommand>(Channel.BUFFERED)
     val commands = commandChannel.receiveAsFlow()
 
-    var homeFocusKey: String = "tile:all"
+    var currentFocusKey: String = HOME_TAB
+        private set
+    var homeFocusKey: String? = null
         private set
     var allAppsFocusKey: String? = null
         private set
 
     private var focusNonce = 0
-    private var didInitialFocus = false
+    private var featuredFocusKey = GtvLayout.STORE
+    private var allAppsParent = Screen.Home
+    private var allAppsOrigin = HOME_TAB
+    private var started = false
     private var appsJob: Job? = null
     private var tvJob: Job? = null
     private var choiceApps: Map<String, AppEntry> = emptyMap()
@@ -139,6 +145,12 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
 
     private val packageReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
+            intent?.data?.schemeSpecificPart?.let { pkg ->
+                invalidateTvBanners(pkg)
+                _state.update {
+                    it.copy(bannerRevision = it.bannerRevision + (pkg to ((it.bannerRevision[pkg] ?: 0) + 1)))
+                }
+            }
             refreshApps()
         }
     }
@@ -158,42 +170,105 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
         }
         refreshApps()
         refreshTv()
+        viewModelScope.launch {
+            delay(500)
+            FeaturedArtwork.prepare(app)
+        }
     }
 
     fun onResume() {
         statusMonitor.poke()
-        refreshApps()
-        refreshTv()
+        // The observers handle package/TV updates while open. On return catch missed updates.
+        if (started) {
+            refreshApps()
+            refreshTv()
+        } else started = true
         if (!awaitingReturn) return
         awaitingReturn = false
-        val key = restoreFocusKey ?: when (_state.value.screen) {
-            Screen.AllApps -> allAppsFocusKey
-            Screen.Home -> homeFocusKey
-        }
+        val key = restoreFocusKey ?: currentFocusKey
         restoreFocusKey = null
-        if (!key.isNullOrBlank()) requestFocus(key)
+        requestFocus(key)
+    }
+
+    fun noteHeaderFocus(key: String) {
+        currentFocusKey = key
     }
 
     fun noteHomeFocus(key: String) {
+        currentFocusKey = key
         homeFocusKey = key
     }
 
+    fun noteFeaturedFocus(key: String) {
+        currentFocusKey = key
+        if (key != GtvLayout.STORE) featuredFocusKey = key
+    }
+
     fun noteAllAppsFocus(key: String) {
+        currentFocusKey = key
         allAppsFocusKey = key
     }
 
-    fun openAllApps() {
-        _state.update { it.copy(screen = Screen.AllApps, overlay = Overlay.None) }
-        val first = _state.value.apps.firstOrNull()?.id
-        if (first != null) {
-            allAppsFocusKey = allAppsFocusKey ?: first
-            requestFocus(allAppsFocusKey ?: first)
+    fun selectTopLevel(screen: Screen) {
+        require(screen != Screen.AllApps)
+        if (_state.value.screen != screen) {
+            _state.update { it.copy(screen = screen, overlay = Overlay.None, dialog = null) }
+            requestFocus(if (screen == Screen.Home) HOME_TAB else APPS_TAB)
         }
     }
 
-    fun showHome() {
-        _state.update { it.copy(screen = Screen.Home, overlay = Overlay.None, dialog = null) }
-        requestFocus(homeFocusKey)
+    fun enterContent() {
+        val state = _state.value
+        when (state.screen) {
+            Screen.Home -> {
+                val firstPoster = (state.tv as? TvSnapshot.Ready)?.rows?.firstNotNullOfOrNull { row ->
+                    row.posters.firstOrNull()?.id
+                }
+                requestFocus(homeFocusKey ?: firstPoster ?: "home:first")
+            }
+            Screen.Featured -> requestFocus(featuredFocusKey)
+            Screen.AllApps -> {
+                val key = GtvLayout.restore(allAppsFocusKey, state.apps.map { it.id })
+                key?.let(::requestFocus)
+            }
+        }
+    }
+
+    fun openAllApps() {
+        if (_state.value.screen != Screen.AllApps) {
+            allAppsParent = _state.value.screen
+            allAppsOrigin = currentFocusKey
+        }
+        _state.update { it.copy(screen = Screen.AllApps, overlay = Overlay.None) }
+        val key = GtvLayout.restore(allAppsFocusKey, _state.value.apps.map { it.id }) ?: APPS_TAB
+        requestFocus(key)
+    }
+
+    fun closeAllAppsPage() {
+        _state.update { it.copy(screen = allAppsParent, overlay = Overlay.None, dialog = null) }
+        requestFocus(allAppsOrigin)
+    }
+
+    fun findFeaturedApp(label: String) {
+        val store = _state.value.store.tile
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse("market://search")
+            .buildUpon().appendQueryParameter("q", label).build())
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (store != null) intent.setPackage(store.packageName)
+        if (intent.resolveActivity(getApplication<Application>().packageManager) != null) {
+            armReturnFocus()
+            commandChannel.trySend(LaunchCommand.View(intent))
+        } else {
+            openStores()
+        }
+    }
+
+    fun openLauncherSettings() {
+        showNotice(text(R.string.gtv_launcher_settings), "", listOf(
+            DialogChoice("launcher-system", text(R.string.cd_settings)),
+            DialogChoice("launcher-bluetooth", text(R.string.cd_bluetooth)),
+            DialogChoice("dismiss", text(R.string.close)),
+        ))
     }
 
     fun openAddApps() {
@@ -201,7 +276,7 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun openWallpaper() {
-        restoreFocusKey = "status:wallpaper"
+        restoreFocusKey = WALLPAPER
         _state.update { it.copy(overlay = Overlay.Wallpaper, dialog = null) }
     }
 
@@ -215,21 +290,17 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun dismissOverlay() {
-        val screen = _state.value.screen
-        val key = HomeArrangement.focusAfterOverlay(
-            restoreKey = restoreFocusKey,
-            screenIsAllApps = screen == Screen.AllApps,
-            allAppsKey = allAppsFocusKey,
-            homeKey = homeFocusKey,
-        )
+        val key = restoreFocusKey ?: currentFocusKey
         restoreFocusKey = null
         _state.update { it.copy(overlay = Overlay.None) }
-        if (!key.isNullOrBlank()) requestFocus(key)
+        requestFocus(key)
     }
 
     fun dismissDialog() {
         choiceApps = emptyMap()
+        choiceKind = null
         _state.update { it.copy(dialog = null) }
+        requestFocus(currentFocusKey)
     }
 
     fun onDialogChoice(id: String) {
@@ -247,7 +318,14 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
             )
             return
         }
-        if (entry == null) return
+        when (id) {
+            "launcher-system" -> { openSettings(SettingsTarget.System); return }
+            "launcher-bluetooth" -> { openSettings(SettingsTarget.Bluetooth); return }
+        }
+        if (entry == null) {
+            requestFocus(currentFocusKey)
+            return
+        }
         when (kind) {
             "files" -> preferences.fileManagerKey = entry.key
             "store" -> preferences.storeKey = entry.key
@@ -388,7 +466,7 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun pickWallpaper() {
-        restoreFocusKey = "status:wallpaper"
+        restoreFocusKey = WALLPAPER
         awaitingReturn = true
         commandChannel.trySend(LaunchCommand.PickWallpaper)
     }
@@ -398,7 +476,7 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
         restoreFocusKey = null
         awaitingReturn = false
         _state.update { it.copy(overlay = Overlay.None, dialog = null) }
-        requestFocus("status:wallpaper")
+        requestFocus(WALLPAPER)
     }
 
     fun showAppDetailsUnavailable() {
@@ -464,9 +542,14 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
                     filePackage = catalog.files.tile?.packageName,
                     storePackage = catalog.store.tile?.packageName,
                 )
-                withContext(Dispatchers.IO) { pinStore.write(reconciled) }
-                val lostFocus = homeFocusKey.startsWith("pin:") &&
-                    reconciled.none { "pin:${it.flatten()}" == homeFocusKey }
+                if (reconciled != base) withContext(Dispatchers.IO) { pinStore.write(reconciled) }
+                val previous = _state.value
+                val focused = currentFocusKey
+                val lostPin = focused.startsWith("pin:") && reconciled.none { "pin:${it.flatten()}" == focused }
+                val lostSuggestion = focused.startsWith("suggested:") &&
+                    catalog.apps.none { "suggested:${it.id}" == focused }
+                val lostAllApp = previous.screen == Screen.AllApps && focused == allAppsFocusKey &&
+                    catalog.apps.none { it.id == focused }
                 _state.update {
                     it.copy(
                         apps = catalog.apps,
@@ -476,14 +559,15 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
                         appsLoaded = true,
                     )
                 }
-                if (lostFocus) {
-                    homeFocusKey = "tile:add"
-                    requestFocus("tile:add")
-                }
-                maybeInitialFocus()
-                val warm = catalog.apps
-                viewModelScope.launch(Dispatchers.IO) {
-                    warmAppIcons(getApplication(), warm)
+                if (currentFocusKey == focused && _state.value.overlay == Overlay.None && _state.value.dialog == null) {
+                    if ((lostPin || lostSuggestion) && _state.value.screen == Screen.Home) {
+                        homeFocusKey = "tile:add"
+                        requestFocus("tile:add")
+                    }
+                    if (lostAllApp && _state.value.screen == Screen.AllApps) {
+                        val fallback = catalog.apps.firstOrNull()?.id ?: APPS_TAB
+                        requestFocus(fallback)
+                    }
                 }
             }
         }
@@ -493,10 +577,26 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
         tvJob?.cancel()
         tvJob = viewModelScope.launch {
             delay(160)
-            val input = withContext(Dispatchers.IO) { tvRepo.load() }
-            val snapshot = TvContentRepository.snapshot(input)
+            val snapshot = withContext(Dispatchers.IO) { TvContentRepository.snapshot(tvRepo.load()) }
+            val old = _state.value
+            val oldRows = (old.tv as? TvSnapshot.Ready)?.rows.orEmpty()
+            if (snapshot is TvSnapshot.Unavailable && snapshot.reason == TvUnavailable.Unknown && oldRows.isNotEmpty()) {
+                return@launch // Transient query failure: retain the content and active node.
+            }
+            val key = currentFocusKey
+            val newRows = (snapshot as? TvSnapshot.Ready)?.rows.orEmpty()
             _state.update { it.copy(tv = snapshot, tvLoading = false) }
-            maybeInitialFocus()
+            if (old.screen != Screen.Home || old.overlay != Overlay.None || old.dialog != null) return@launch
+            val removedPoster = oldRows.any { row -> row.posters.any { it.id == key } } &&
+                newRows.none { row -> row.posters.any { it.id == key } }
+            when {
+                removedPoster -> {
+                    homeFocusKey = null
+                    requestFocus("home:first")
+                }
+                oldRows.isEmpty() != newRows.isEmpty() &&
+                    (key.startsWith("tile:") || key.startsWith("pin:") || key.startsWith("suggested:")) -> requestFocus(key)
+            }
         }
     }
 
@@ -505,17 +605,6 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
         runCatching { app.contentResolver.unregisterContentObserver(tvObserver) }
         runCatching { app.unregisterReceiver(packageReceiver) }
         super.onCleared()
-    }
-
-    private fun maybeInitialFocus() {
-        val state = _state.value
-        if (didInitialFocus || !state.appsLoaded || state.tvLoading) return
-        if (state.screen != Screen.Home || state.overlay != Overlay.None) return
-        didInitialFocus = true
-        val firstPoster = (state.tv as? TvSnapshot.Ready)?.rows?.firstOrNull()?.posters?.firstOrNull()
-        val key = firstPoster?.id ?: "tile:all"
-        homeFocusKey = key
-        requestFocus(key)
     }
 
     private fun requestFocus(key: String) {
@@ -563,10 +652,7 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
     private fun armReturnFocus() {
         awaitingReturn = true
         if (restoreFocusKey == null) {
-            restoreFocusKey = when (_state.value.screen) {
-                Screen.AllApps -> allAppsFocusKey
-                Screen.Home -> homeFocusKey
-            }
+            restoreFocusKey = currentFocusKey
         }
     }
 
@@ -581,14 +667,14 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
         commandChannel.trySend(LaunchCommand.View(intent))
     }
 
-    private fun showNotice(title: String, message: String) {
+    private fun showNotice(title: String, message: String, choices: List<DialogChoice> = listOf(DialogChoice("dismiss", text(R.string.ok)))) {
         choiceApps = emptyMap()
         _state.update {
             it.copy(
                 dialog = DialogModel(
                     title = title,
                     message = message,
-                    choices = listOf(DialogChoice("dismiss", text(R.string.ok))),
+                    choices = choices,
                 ),
             )
         }
