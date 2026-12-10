@@ -54,4 +54,10 @@
     <string name="bluetooth_denied_title">蓝牙</string>
     <string name="bluetooth_denied_body">未允许蓝牙权限前，蓝牙状态不显示。</string>
     <string name="pinned_badge">已固定</string>
+    <string name="gtv_home">首页</string>
+    <string name="gtv_your_apps">您的应用</string>
+    <string name="gtv_no_recommendations">暂无推荐</string>
+    <string name="gtv_featured_apps">精选应用</string>
+    <string name="gtv_enter_store">进入应用商店</string>
+    <string name="gtv_launcher_settings">桌面设置</string>
 </resources>
