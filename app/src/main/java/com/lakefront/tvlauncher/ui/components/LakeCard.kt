@@ -5,10 +5,10 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Shape
@@ -34,19 +34,20 @@ fun LakeCard(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
-    val focused by interaction.collectIsFocusedAsState()
-    LaunchedEffect(focused) {
-        onFocusChange(focused)
-        if (focused) onFocused()
-    }
-    val scale = animateFocusScale(focused, focusedScale)
+    val scale = if (focusedScale != 1f) {
+        val focused by interaction.collectIsFocusedAsState()
+        animateFocusScale(focused, focusedScale)
+    } else 1f
     Card(
         onClick = { if (enabled) onClick() },
         onLongClick = if (enabled) onLongClick else null,
-        modifier = modifier.graphicsLayer {
+        modifier = modifier.onFocusChanged {
+            onFocusChange(it.isFocused)
+            if (it.isFocused) onFocused()
+        }.then(if (focusedScale != 1f) Modifier.graphicsLayer {
             scaleX = scale
             scaleY = scale
-        },
+        } else Modifier),
         interactionSource = interaction,
         shape = CardDefaults.shape(shape = shape, focusedShape = shape, pressedShape = shape),
         colors = CardDefaults.colors(

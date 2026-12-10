@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -34,6 +35,7 @@ fun PosterCard(
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
     onFocused: () -> Unit,
+    instantFocus: Boolean = false,
 ) {
     val shape = RoundedCornerShape(12.dp)
     LakeCard(
@@ -41,6 +43,7 @@ fun PosterCard(
         onFocused = onFocused,
         modifier = modifier.width(204.dp),
         shape = shape,
+        focusedScale = if (instantFocus) 1f else 1.06f,
         container = PlaceholderArt,
         focusedContainer = PlaceholderArt,
     ) {
@@ -52,11 +55,12 @@ fun PosterCard(
         ) {
             val art = poster.artUri
             if (art != null) {
+                val context = LocalContext.current
+                val request = remember(context, art, instantFocus) {
+                    ImageRequest.Builder(context).data(art).crossfade(!instantFocus).build()
+                }
                 AsyncImage(
-                    model = ImageRequest.Builder(LocalContext.current)
-                        .data(art)
-                        .crossfade(160)
-                        .build(),
+                    model = request,
                     contentDescription = null,
                     modifier = Modifier.fillMaxSize(),
                     contentScale = ContentScale.Crop,

@@ -28,6 +28,7 @@ import androidx.compose.runtime.LaunchedEffect
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
@@ -184,6 +185,13 @@ fun WallpaperPanel(
         }
         Spacer(Modifier.height(16.dp))
         MenuRow(
+            label = stringResource(R.string.wallpaper_choose),
+            selected = false,
+            onClick = onChoose,
+            modifier = Modifier.testTag("wallpaper:choose").focusRequester(first),
+        )
+        Spacer(Modifier.height(8.dp))
+        MenuRow(
             label = if (customUri == null) {
                 stringResource(R.string.wallpaper_default)
             } else {
@@ -191,13 +199,6 @@ fun WallpaperPanel(
             },
             selected = customUri == null,
             onClick = onUseDefault,
-            modifier = Modifier.focusRequester(first),
-        )
-        Spacer(Modifier.height(8.dp))
-        MenuRow(
-            label = stringResource(R.string.wallpaper_choose),
-            selected = false,
-            onClick = onChoose,
         )
         Spacer(Modifier.height(14.dp))
         Text(
