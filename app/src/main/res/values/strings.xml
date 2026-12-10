@@ -54,4 +54,10 @@
     <string name="bluetooth_denied_title">Bluetooth</string>
     <string name="bluetooth_denied_body">Bluetooth status stays hidden until the permission is allowed.</string>
     <string name="pinned_badge">Pinned</string>
+    <string name="gtv_home">Home</string>
+    <string name="gtv_your_apps">Your apps</string>
+    <string name="gtv_no_recommendations">No recommendations yet</string>
+    <string name="gtv_featured_apps">Featured apps</string>
+    <string name="gtv_enter_store">Open app store</string>
+    <string name="gtv_launcher_settings">Launcher settings</string>
 </resources>
