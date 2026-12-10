@@ -44,7 +44,7 @@ class TvListingsProbeActivity : Activity() {
         Log.i(TAG, "authority=$authority provider=${provider?.packageName ?: "MISSING"}")
         Log.i(
             TAG,
-            "permissions readTvListings=${granted(TvContractCompat.PERMISSION_READ_TV_LISTINGS)} " +
+            "permissions readTvListings=${granted("android.permission.READ_TV_LISTINGS")} " +
                 "accessAllEpgData=${granted(PERMISSION_ACCESS_ALL_EPG_DATA)} " +
                 "writeEpgData=${granted(PERMISSION_WRITE_EPG_DATA)}",
         )

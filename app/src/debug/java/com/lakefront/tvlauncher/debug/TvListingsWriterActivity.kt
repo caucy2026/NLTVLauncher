@@ -17,9 +17,17 @@ import android.util.Log
 class TvListingsWriterActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val cleanup = intent?.getStringExtra("mode") == "cleanup"
+        val mode = intent?.getStringExtra("mode")
         try {
-            if (cleanup) cleanup() else seed()
+            when (mode) {
+                "cleanup" -> cleanup()
+                "gtv" -> {
+                    cleanup()
+                    seedChannel("QA upper shelf", 100f, cardCount = 24)
+                    seedChannel("QA lower shelf", 0f, cardCount = 24)
+                }
+                else -> seed()
+            }
         } catch (error: Throwable) {
             Log.e(TAG, "listing write failed", error)
         }
@@ -71,7 +79,7 @@ class TvListingsWriterActivity : Activity() {
         seedChannel("Alpha Unweighted Channel", weight = 0f)
     }
 
-    private fun seedChannel(name: String, weight: Float) {
+    private fun seedChannel(name: String, weight: Float, cardCount: Int = 1) {
         val resolver = contentResolver
         val intentUri = "intent:#Intent;component=com.lakefront.tvlauncher/.MainActivity;S.channel=$name;end"
 
@@ -85,16 +93,22 @@ class TvListingsWriterActivity : Activity() {
             },
         ) ?: return
         val channelId = ContentUris.parseId(channelUri)
-        resolver.insert(
-            TvContract.PreviewPrograms.CONTENT_URI,
-            ContentValues().apply {
-                put(TvContract.PreviewPrograms.COLUMN_CHANNEL_ID, channelId)
-                put(TvContract.PreviewPrograms.COLUMN_TITLE, "$name item")
-                put(TvContract.PreviewPrograms.COLUMN_TYPE, TvContract.PreviewPrograms.TYPE_MOVIE)
-                put(TvContract.PreviewPrograms.COLUMN_INTENT_URI, intentUri)
-                if (weight > 0f) put(TvContract.PreviewPrograms.COLUMN_WEIGHT, weight.toInt())
-            },
-        )
+        repeat(cardCount) { index ->
+            resolver.insert(
+                TvContract.PreviewPrograms.CONTENT_URI,
+                ContentValues().apply {
+                    put(TvContract.PreviewPrograms.COLUMN_CHANNEL_ID, channelId)
+                    put(TvContract.PreviewPrograms.COLUMN_TITLE, if (cardCount == 1) "$name item" else "$name ${index + 1}")
+                    put(TvContract.PreviewPrograms.COLUMN_TYPE, TvContract.PreviewPrograms.TYPE_MOVIE)
+                    put(TvContract.PreviewPrograms.COLUMN_INTENT_URI, intentUri.replace(";end", ";S.fixture=$index;end"))
+                    put(TvContract.PreviewPrograms.COLUMN_BROWSABLE, 1)
+                    if (cardCount > 1) {
+                        put(TvContract.PreviewPrograms.COLUMN_POSTER_ART_URI, "android.resource://$packageName/${com.lakefront.tvlauncher.R.drawable.gtv_store_hero}")
+                    }
+                    if (weight > 0f) put(TvContract.PreviewPrograms.COLUMN_WEIGHT, weight.toInt())
+                },
+            )
+        }
         Log.i(TAG, "channel seeded: $name id=$channelId weight=$weight")
     }
 
