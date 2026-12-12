@@ -20,6 +20,7 @@ object LakeIcons {
     val Info = icon("M12,2C6.48,2 2,6.48 2,12s4.48,10 10,10 10,-4.48 10,-10S17.52,2 12,2zM13,17h-2v-6h2v6zM13,9h-2V7h2v2z")
     val Check = icon("M9,16.17 L4.83,12 l-1.42,1.41 L9,19 21,7 l-1.41,-1.41z")
     val ChevronLeft = icon("M15.41,7.41 L14,6 l-6,6 6,6 1.41,-1.41 L10.83,12z")
+    val ChevronRight = icon("M8.59,16.59 L13.17,12 L8.59,7.41 L10,6 L16,12 L10,18 Z")
 
     val WifiOff: ImageVector = ImageVector.Builder(
         name = "WifiOff",

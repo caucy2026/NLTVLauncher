@@ -8,6 +8,7 @@ import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -35,14 +36,16 @@ fun focusAnimationSpec(): AnimationSpec<Float> =
     if (ValueAnimator.areAnimatorsEnabled()) tween(durationMillis = FOCUS_MS) else snap()
 
 @Composable
-fun animateFocusScale(focused: Boolean, focusedScale: Float = 1.06f): Float {
-    val scale by animateFloatAsState(
-        targetValue = if (focused) focusedScale else 1f,
+fun animateFocusScale(
+    focused: Boolean,
+    focusedScale: Float = 1.06f,
+    restScale: Float = 1f,
+): State<Float> =
+    animateFloatAsState(
+        targetValue = if (focused) focusedScale else restScale,
         animationSpec = focusAnimationSpec(),
         label = "focusScale",
     )
-    return scale
-}
 
 /**
  * At a true row end, Left or Right nudges the child and is consumed.

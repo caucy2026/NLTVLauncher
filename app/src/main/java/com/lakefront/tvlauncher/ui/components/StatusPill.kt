@@ -157,8 +157,8 @@ private fun PillButton(
         modifier = Modifier
             .then(if (requester != null) Modifier.focusRequester(requester) else Modifier)
             .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
+                scaleX = scale.value
+                scaleY = scale.value
             }
             .size(34.dp)
             .clip(CircleShape)

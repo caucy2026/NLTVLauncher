@@ -89,11 +89,10 @@ fun LabeledTile(
                 shape = shape,
                 container = container,
                 focusedContainer = container,
+                clipContent = false,
             ) {
                 Box(
-                    modifier = Modifier
-                        .then(if (fillWidth) Modifier.fillMaxWidth().height(height) else Modifier.size(width, height))
-                        .clip(shape),
+                    modifier = if (fillWidth) Modifier.fillMaxWidth().height(height) else Modifier.size(width, height),
                     contentAlignment = Alignment.Center,
                 ) {
                     content()

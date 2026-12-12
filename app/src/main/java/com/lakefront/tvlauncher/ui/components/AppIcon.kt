@@ -19,6 +19,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import com.lakefront.tvlauncher.logic.AppEntry
@@ -62,6 +64,33 @@ fun AppIconImage(
         )
     } else {
         Box(modifier.background(Color.White.copy(alpha = 0.08f)))
+    }
+}
+
+@Composable
+fun PublisherIcon(packageName: String, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val key = "pkg:$packageName"
+    var bitmap by remember(key) { mutableStateOf(AppIconCache.peek(key)) }
+    LaunchedEffect(key) {
+        if (bitmap == null) {
+            bitmap = withContext(Dispatchers.IO) {
+                AppIconCache.get(key) {
+                    runCatching { context.packageManager.getApplicationIcon(packageName) }.getOrNull()
+                }
+            }
+        }
+    }
+    val image = bitmap
+    if (image != null) {
+        Image(
+            bitmap = image,
+            contentDescription = null,
+            modifier = modifier.clip(CircleShape),
+            contentScale = ContentScale.Crop,
+        )
+    } else {
+        Box(modifier.background(Color.White.copy(alpha = 0.08f), CircleShape))
     }
 }
 

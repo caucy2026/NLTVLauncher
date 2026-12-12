@@ -56,6 +56,7 @@ data class PosterRow(
     val id: String,
     val title: String,
     val posters: List<Poster>,
+    val packageName: String? = null,
 )
 
 sealed interface TvSnapshot {

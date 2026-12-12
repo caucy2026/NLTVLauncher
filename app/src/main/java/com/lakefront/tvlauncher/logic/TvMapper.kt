@@ -72,6 +72,7 @@ object TvMapper {
                 id = "channel:${channel.id}",
                 title = rowTitle(channel.displayName, appLabel),
                 posters = posters,
+                packageName = channel.packageName,
             )
         }
 
